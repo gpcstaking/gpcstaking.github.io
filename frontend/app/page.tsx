@@ -1118,7 +1118,7 @@ export default function Home() {
               "通缩机制持续赋能生态，打造参与者共同受益的良性链游环境。点击下方进入游戏，即刻开启全新冒险之旅！",
               "This deflationary model supports a healthy game economy designed for shared ecosystem growth. Enter the game below and begin your new adventure."
             )}</p>
-            <a className="enter-game-button" href="http://cq.opengpc.com" target="_blank" rel="noreferrer"><DappIcon name="link" size={18} />{text("进入游戏", "Enter Game")}</a>
+            <a className="enter-game-button" href="https://cq.opengpc.com" target="_blank" rel="noreferrer"><DappIcon name="link" size={18} />{text("进入游戏", "Enter Game")}</a>
           </article>
         </div>
 
