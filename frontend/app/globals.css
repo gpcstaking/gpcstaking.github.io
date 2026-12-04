@@ -130,11 +130,21 @@ a { color: inherit; text-decoration: none; }
 .section-heading > span { padding: 5px 8px; border-radius: 999px; background: rgba(255,255,255,.04); color: var(--muted); font-size: 11px; }
 .section-heading > span.bound { color: var(--green); background: rgba(68,212,139,.08); }
 .order-card, .community-card { padding: 17px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
-.order-value { display: flex; align-items: flex-end; justify-content: space-between; padding-bottom: 15px; }
-.order-value > span { color: var(--muted); font-size: 13px; }
-.order-value div { display: flex; align-items: baseline; gap: 6px; }
-.order-value strong { font-size: 28px; letter-spacing: -.04em; }
-.order-value b { color: var(--lime); font-size: 12px; }
+.order-amount { display: grid; gap: 8px; padding-bottom: 14px; }
+.order-amount label { color: var(--muted); font-size: 13px; }
+.order-stepper { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 5px; align-items: center; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: #080c0a; }
+.order-stepper:focus-within { border-color: var(--lime); }
+.order-stepper:has(input[aria-invalid="true"]) { border-color: var(--orange); }
+.order-stepper button, .order-presets button { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
+.order-stepper button { min-height: 44px; font-size: 20px; }
+.order-amount-value { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.order-amount-value input { width: 4ch; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); font-size: 24px; font-weight: 750; text-align: right; font-variant-numeric: tabular-nums; }
+.order-amount-value span { color: var(--lime); font-size: 12px; font-weight: 700; }
+.order-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.order-presets button { min-height: 36px; font-size: 12px; }
+.order-presets button[aria-pressed="true"] { border-color: rgba(201,255,82,.4); background: rgba(201,255,82,.08); color: var(--lime); }
+.order-amount p { margin: 0; color: var(--muted); font-size: 11px; }
+.order-amount p.invalid { color: var(--orange); }
 .order-receive { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 12px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
 .order-receive span { margin-right: auto; }
 .order-receive strong { padding: 6px 8px; border-radius: 7px; background: rgba(68,212,139,.08); color: var(--green); font-size: 11px; font-weight: 600; }

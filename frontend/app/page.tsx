@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   BrowserProvider,
   Contract,
@@ -38,8 +38,8 @@ const MINING_ABI = [
   "function bindReferral(address parent)",
   "function router() view returns (address)",
   "function USDT_TO_GPC() view returns (uint256)",
-  "function placeOrder(uint256 deadline,uint256 userMinGpcOut,uint256 userMinWbnbOut,uint256 userMinLpGpc,uint256 userMinLpWbnb)",
-  "function placeOrderFor(address beneficiary,uint256 deadline,uint256 userMinGpcOut,uint256 userMinWbnbOut,uint256 userMinLpGpc,uint256 userMinLpWbnb)",
+  "function placeOrderWithAmount(uint256 amount,uint256 deadline,uint256 userMinGpcOut,uint256 userMinWbnbOut,uint256 userMinLpGpc,uint256 userMinLpWbnb)",
+  "function placeOrderForWithAmount(address beneficiary,uint256 amount,uint256 deadline,uint256 userMinGpcOut,uint256 userMinWbnbOut,uint256 userMinLpGpc,uint256 userMinLpWbnb)",
   "function withdraw()",
   "function withdrawFor(address beneficiary)",
   "function reinvest()",
@@ -49,6 +49,7 @@ const MINING_ABI = [
   "error RootCannotOrder()",
   "error ReferralRequired()",
   "error OrderCooldownActive()",
+  "error InvalidOrderAmount()",
   "error InvalidDeadline()",
   "error OraclePriceInvalid()",
   "error SpotTwapDeviationTooHigh(address asset,uint256 spotPrice,uint256 twapPrice)",
@@ -82,9 +83,10 @@ const ROUTER_ABI = [
 ];
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
-const ORDER_AMOUNT = 1_000n * 10n ** 18n;
+const ORDER_STEP_USDT = 100;
+const MAX_ORDER_USDT = 1_000;
+const USDT_UNIT = 10n ** 18n;
 const DIRECT_REWARD_PROMOTION_END = 1_798_732_800; // 2027-01-01 00:00:00 UTC+8
-const WBNB_SWAP_AMOUNT = 50n * 10n ** 18n;
 const BPS = 10_000n;
 const USER_SWAP_SLIPPAGE_BPS = 30n; // 0.3% from the pre-signing router quote
 const ORDER_DEADLINE_SECONDS = 60;
@@ -298,6 +300,7 @@ function friendlyTransactionError(error: unknown, language: Language) {
   if (contractError("RootCannotOrder", "0xf85bf639")) return localized("根节点钱包不能参与质押，请切换其他钱包", "The root wallet cannot stake. Switch to another wallet.");
   if (contractError("ReferralRequired", "0x23cf161d")) return localized("请先绑定有效上级", "Bind a valid sponsor first");
   if (contractError("OrderCooldownActive", "0xc2a5d56a")) return localized("两次质押需要间隔 1 分钟", "Wait 1 minute between stakes");
+  if (contractError("InvalidOrderAmount", "0x93845d68")) return localized("质押金额须为 100–1,000 USDT，且为 100 的倍数", "Stake 100–1,000 USDT in increments of 100");
   if (contractError("InvalidDeadline", "0x769d11e4")) return localized("交易报价已过期，请重新质押", "The transaction quote expired. Try staking again.");
   if (contractError("SpotTwapDeviationTooHigh", "0x613f0ee7")) return localized("当前价格偏离 6 小时均价超过安全范围，本次质押未扣款，请稍后重试", "The live price is outside the safe 6-hour range. No funds were taken; try again later.");
   if (contractError("PriceStale", "0x28771d91") || contractError("PriceUnavailable", "0xcb08be81") || contractError("OraclePriceInvalid", "0xe5ea8c65")) return localized("价格服务正在更新，本次质押未扣款，请稍后刷新", "Price service is updating. No funds were taken; refresh shortly.");
@@ -333,6 +336,43 @@ function DappIcon({ name, size = 20 }: { name: IconName; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
+function OrderAmountField({ draft, tier, onChange, disabled, language }: {
+  draft: string;
+  tier: number | null;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  language: Language;
+}) {
+  const id = useId();
+  const invalid = draft !== "" && tier === null;
+  const text = (zh: string, en: string) => language === "zh" ? zh : en;
+
+  function adjust(direction: number) {
+    const next = (tier ?? ORDER_STEP_USDT) + direction * ORDER_STEP_USDT;
+    onChange(String(Math.max(ORDER_STEP_USDT, Math.min(MAX_ORDER_USDT, next))));
+  }
+
+  return (
+    <div className="order-amount">
+      <label htmlFor={id}>{text("质押金额", "Stake amount")}</label>
+      <div className="order-stepper">
+        <button type="button" aria-label={text("减少 100 USDT", "Decrease by 100 USDT")} disabled={disabled || tier === ORDER_STEP_USDT} onClick={() => adjust(-1)}>−</button>
+        <div className="order-amount-value">
+          <input id={id} inputMode="numeric" autoComplete="off" maxLength={4} value={draft} onChange={event => onChange(event.target.value)} disabled={disabled} aria-invalid={invalid} aria-describedby={`${id}-help`} />
+          <span>USDT</span>
+        </div>
+        <button type="button" aria-label={text("增加 100 USDT", "Increase by 100 USDT")} disabled={disabled || tier === MAX_ORDER_USDT} onClick={() => adjust(1)}>+</button>
+      </div>
+      <div className="order-presets" role="group" aria-label={text("快捷金额", "Preset amounts")}>
+        {[ORDER_STEP_USDT, 500, MAX_ORDER_USDT].map(amount => (
+          <button key={amount} type="button" aria-pressed={tier === amount} disabled={disabled} onClick={() => onChange(String(amount))}>{formatCount(BigInt(amount), language)}</button>
+        ))}
+      </div>
+      <p id={`${id}-help`} className={invalid ? "invalid" : undefined}>{text("请输入 100–1,000 USDT，每档相差 100 USDT。", "Enter 100–1,000 USDT in increments of 100.")}</p>
+    </div>
+  );
+}
+
 export default function Home() {
   const [provider, setProvider] = useState<BrowserProvider | null>(null);
   const [account, setAccount] = useState("");
@@ -354,6 +394,7 @@ export default function Home() {
   const [referralsLoading, setReferralsLoading] = useState(false);
   const [serviceMode, setServiceMode] = useState(false);
   const [serviceBeneficiary, setServiceBeneficiary] = useState("");
+  const [orderDraft, setOrderDraft] = useState(String(ORDER_STEP_USDT));
   const [autoCreditPurchase, setAutoCreditPurchase] = useState<AutoCreditKind | null>(null);
   const [autoCreditQuantity, setAutoCreditQuantity] = useState(1);
   const refreshSequence = useRef(0);
@@ -364,8 +405,16 @@ export default function Home() {
 
   const isConfigured = isAddress(MINING_ADDRESS);
   const isBound = snapshot.parent !== ZERO_ADDRESS;
-  const needsApproval = snapshot.allowance !== ORDER_AMOUNT;
-  const hasEnoughUsdt = snapshot.usdtBalance >= ORDER_AMOUNT;
+  const enteredTier = /^\d+$/.test(orderDraft) ? Number(orderDraft) : 0;
+  const orderTier = enteredTier >= ORDER_STEP_USDT && enteredTier <= MAX_ORDER_USDT && enteredTier % ORDER_STEP_USDT === 0 ? enteredTier : null;
+  const orderAmount = orderTier === null ? null : BigInt(orderTier) * USDT_UNIT;
+  const stakeAmountLabel = orderTier === null ? "" : formatCount(BigInt(orderTier), language);
+  const orderPower = orderTier === null ? null : formatCount(BigInt(orderTier * 2), language);
+  const needsApproval = orderAmount !== null && snapshot.allowance !== orderAmount;
+  const hasEnoughUsdt = orderAmount !== null && snapshot.usdtBalance >= orderAmount;
+  const approvalLabel = orderAmount !== null && snapshot.allowance > orderAmount
+    ? text(`调整授权为 ${stakeAmountLabel} USDT`, `Reset approval to ${stakeAmountLabel} USDT`)
+    : text(`授权 ${stakeAmountLabel} USDT`, `Approve ${stakeAmountLabel} USDT`);
   const canWithdraw = snapshot.nextWithdrawAt !== 0 && currentTime >= snapshot.nextWithdrawAt;
   const bindingRequired = Boolean(account) && !isBound;
   const promotionalDirectRewardActive = currentTime < DIRECT_REWARD_PROMOTION_END;
@@ -714,43 +763,48 @@ export default function Home() {
   }
 
   function approveUsdt() {
-    return runTransaction({ zh: "授权 1000 USDT", en: "Approve 1,000 USDT" }, async signer => {
+    if (orderAmount === null) return;
+    return runTransaction({ zh: `授权 ${stakeAmountLabel} USDT`, en: `Approve ${stakeAmountLabel} USDT` }, async signer => {
       const usdt = new Contract(USDT_ADDRESS, ERC20_ABI, signer);
-      const estimatedGas = await usdt.approve.estimateGas(MINING_ADDRESS, ORDER_AMOUNT);
-      return usdt.approve(MINING_ADDRESS, ORDER_AMOUNT, { gasLimit: gasLimitWithHeadroom(estimatedGas) });
+      const estimatedGas = await usdt.approve.estimateGas(MINING_ADDRESS, orderAmount);
+      return usdt.approve(MINING_ADDRESS, orderAmount, { gasLimit: gasLimitWithHeadroom(estimatedGas) });
     });
   }
 
-  async function protectedOrderArgs(mining: Contract) {
+  async function protectedOrderArgs(mining: Contract, amount: bigint) {
     if (!provider) throw new Error(text("请先连接钱包", "Connect your wallet first"));
     const routerAddress = await mining.router();
-    const gpcSwapAmount = await mining.USDT_TO_GPC() as bigint;
+    const baseGpcSwapAmount = await mining.USDT_TO_GPC() as bigint;
+    const gpcSwapAmount = baseGpcSwapAmount * amount / (BigInt(MAX_ORDER_USDT) * USDT_UNIT);
+    const wbnbSwapAmount = amount / 20n;
     const pancakeRouter = new Contract(routerAddress, ROUTER_ABI, provider);
     const [gpcAmounts, wbnbAmounts] = await Promise.all([
       pancakeRouter.getAmountsOut(gpcSwapAmount, [USDT_ADDRESS, WBNB_ADDRESS, GPC_ADDRESS]),
-      pancakeRouter.getAmountsOut(WBNB_SWAP_AMOUNT, [USDT_ADDRESS, WBNB_ADDRESS]),
+      pancakeRouter.getAmountsOut(wbnbSwapAmount, [USDT_ADDRESS, WBNB_ADDRESS]),
     ]);
     const quotedGpc = gpcAmounts[gpcAmounts.length - 1] as bigint;
     const quotedWbnb = wbnbAmounts[wbnbAmounts.length - 1] as bigint;
     const minGpcOut = quotedGpc * (BPS - USER_SWAP_SLIPPAGE_BPS) / BPS;
     const minWbnbOut = quotedWbnb * (BPS - USER_SWAP_SLIPPAGE_BPS) / BPS;
-    const minLpGpc = (quotedGpc * WBNB_SWAP_AMOUNT / gpcSwapAmount) * (BPS - LP_SLIPPAGE_BPS) / BPS;
+    const minLpGpc = (quotedGpc * wbnbSwapAmount / gpcSwapAmount) * (BPS - LP_SLIPPAGE_BPS) / BPS;
     const minLpWbnb = quotedWbnb * (BPS - LP_SLIPPAGE_BPS) / BPS;
     const deadline = Math.floor(Date.now() / 1000) + ORDER_DEADLINE_SECONDS;
-    return [deadline, minGpcOut, minWbnbOut, minLpGpc, minLpWbnb] as const;
+    return [amount, deadline, minGpcOut, minWbnbOut, minLpGpc, minLpWbnb] as const;
   }
 
   function placeOrder() {
+    if (orderAmount === null) return;
     return runTransaction({ zh: "GPC 质押", en: "GPC staking" }, async signer => {
       const mining = new Contract(MINING_ADDRESS, MINING_ABI, signer);
-      const [deadline, minGpcOut, minWbnbOut, minLpGpc, minLpWbnb] = await protectedOrderArgs(mining);
-      await mining.placeOrder.staticCall(deadline, minGpcOut, minWbnbOut, minLpGpc, minLpWbnb);
-      const estimatedGas = await mining.placeOrder.estimateGas(deadline, minGpcOut, minWbnbOut, minLpGpc, minLpWbnb);
-      return mining.placeOrder(deadline, minGpcOut, minWbnbOut, minLpGpc, minLpWbnb, { gasLimit: gasLimitWithHeadroom(estimatedGas) });
+      const args = await protectedOrderArgs(mining, orderAmount);
+      await mining.placeOrderWithAmount.staticCall(...args);
+      const estimatedGas = await mining.placeOrderWithAmount.estimateGas(...args);
+      return mining.placeOrderWithAmount(...args, { gasLimit: gasLimitWithHeadroom(estimatedGas) });
     });
   }
 
   async function servicePlaceOrder() {
+    if (orderAmount === null) return false;
     if (!isAddress(serviceBeneficiary)) {
       setStatus({ zh: "请输入有效的目标钱包地址", en: "Enter a valid beneficiary wallet address" });
       return false;
@@ -761,10 +815,10 @@ export default function Home() {
       if (parent === ZERO_ADDRESS) {
         throw new Error(text("目标钱包未绑定有效上级", "The beneficiary has not bound a valid sponsor"));
       }
-      const [deadline, minGpcOut, minWbnbOut, minLpGpc, minLpWbnb] = await protectedOrderArgs(mining);
-      await mining.placeOrderFor.staticCall(serviceBeneficiary, deadline, minGpcOut, minWbnbOut, minLpGpc, minLpWbnb);
-      const estimatedGas = await mining.placeOrderFor.estimateGas(serviceBeneficiary, deadline, minGpcOut, minWbnbOut, minLpGpc, minLpWbnb);
-      return mining.placeOrderFor(serviceBeneficiary, deadline, minGpcOut, minWbnbOut, minLpGpc, minLpWbnb, { gasLimit: gasLimitWithHeadroom(estimatedGas) });
+      const args = await protectedOrderArgs(mining, orderAmount);
+      await mining.placeOrderForWithAmount.staticCall(serviceBeneficiary, ...args);
+      const estimatedGas = await mining.placeOrderForWithAmount.estimateGas(serviceBeneficiary, ...args);
+      return mining.placeOrderForWithAmount(serviceBeneficiary, ...args, { gasLimit: gasLimitWithHeadroom(estimatedGas) });
     });
   }
 
@@ -884,7 +938,7 @@ export default function Home() {
               <article className="service-lock-card">
                 <span className="service-lock-icon"><DappIcon name="shield" size={24} /></span>
                 <strong>{text("连接支付钱包", "Connect payment wallet")}</strong>
-                <p>{text("任何钱包均可支付 1000 USDT，为已绑定用户代报单。", "Any wallet can pay 1,000 USDT to stake for an already-bound beneficiary.")}</p>
+                <p>{text("任何钱包均可为已绑定用户代报单，单笔 100–1,000 USDT。", "Any wallet can stake 100–1,000 USDT for an already-bound beneficiary.")}</p>
                 <button onClick={connectWallet} disabled={busy}>{text("连接钱包", "Connect wallet")}</button>
               </article>
             ) : (
@@ -897,12 +951,16 @@ export default function Home() {
                 </article>
 
                 <article className="service-action-card">
-                  <div className="service-action-title"><span className="heading-icon"><DappIcon name="order" size={17} /></span><div><strong>{text("代报单", "Assisted staking")}</strong><small>{text("当前钱包支付 1000 USDT，目标用户获得 2000 算力", "The current wallet pays 1,000 USDT; the beneficiary receives 2,000 power")}</small></div></div>
+                  <div className="service-action-title"><span className="heading-icon"><DappIcon name="order" size={17} /></span><div><strong>{text("代报单", "Assisted staking")}</strong></div></div>
+                  <OrderAmountField draft={orderDraft} tier={orderTier} onChange={setOrderDraft} disabled={busy} language={language} />
+                  <div className="order-receive"><span>{text("目标用户预计获得", "Beneficiary receives")}</span><strong>{orderPower === null ? "—" : text(`+${orderPower} 算力`, `+${orderPower} Power`)}</strong></div>
                   <div className="wallet-row"><span>{text("当前钱包 USDT", "Current wallet USDT")}</span><strong>{compact(snapshot.usdtBalance, language)} USDT</strong></div>
-                  {!hasEnoughUsdt ? (
-                    <button className="service-action-button" disabled>{text("USDT 余额不足", "Insufficient USDT")}</button>
+                  {orderAmount === null ? (
+                    <button className="service-action-button" disabled>{text("请输入有效金额", "Enter a valid amount")}</button>
+                  ) : !hasEnoughUsdt ? (
+                    <button className="service-action-button" disabled>{text(`USDT 余额不足（需要 ${stakeAmountLabel} USDT）`, `Insufficient USDT (${stakeAmountLabel} USDT required)`)}</button>
                   ) : needsApproval ? (
-                    <button className="service-action-button" onClick={approveUsdt} disabled={busy}>{snapshot.allowance > ORDER_AMOUNT ? text("调整授权为 1000 USDT", "Reset approval to 1,000 USDT") : text("授权 1000 USDT", "Approve 1,000 USDT")}</button>
+                    <button className="service-action-button" onClick={approveUsdt} disabled={busy}>{approvalLabel}</button>
                   ) : !snapshot.oracleReady ? (
                     <button className="service-action-button" disabled>{text("价格服务更新中", "Price service updating")}</button>
                   ) : (
@@ -1001,10 +1059,10 @@ export default function Home() {
         </div>
 
         <div className="tab-page" hidden={serviceMode || activeTab !== "order"}>
-          <div className="page-heading"><span>STAKING</span><h1>{text("GPC质押挖矿", "GPC Staking Mining")}</h1><p>{text("每次固定质押 1000 USDT，链上自动完成分账并增加算力。", "Stake a fixed 1,000 USDT. Allocation and mining power are handled on-chain.")}</p></div>
+          <div className="page-heading"><span>STAKING</span><h1>{text("GPC质押挖矿", "GPC Staking Mining")}</h1></div>
           <article className="order-card">
-            <div className="order-value"><span>{text("质押金额", "Stake amount")}</span><div><strong>1000</strong><b>USDT</b></div></div>
-            <div className="order-receive"><span>{text("预计获得", "You receive")}</span><strong>{text("+2000 算力", "+2,000 Power")}</strong></div>
+            <OrderAmountField draft={orderDraft} tier={orderTier} onChange={setOrderDraft} disabled={busy} language={language} />
+            <div className="order-receive"><span>{text("预计获得", "You receive")}</span><strong>{orderPower === null ? "—" : text(`+${orderPower} 算力`, `+${orderPower} Power`)}</strong></div>
             <div className="allocation" aria-label={text("质押资金分配", "Stake allocation")}>
               <div style={{ width: promotionalDirectRewardActive ? "20%" : "10%" }} className="direct" />
               <div style={{ width: "10%" }} className="lp" />
@@ -1017,10 +1075,12 @@ export default function Home() {
               <button className="main-action" onClick={connectWallet} disabled={busy}>{text("连接钱包", "Connect wallet")}</button>
             ) : !isBound ? (
               <button className="main-action" disabled>{text("请先绑定上级", "Bind a sponsor first")}</button>
+            ) : orderAmount === null ? (
+              <button className="main-action" disabled>{text("请输入有效金额", "Enter a valid amount")}</button>
             ) : !hasEnoughUsdt ? (
-              <button className="main-action" disabled>{text("USDT 余额不足（需要 1000 USDT）", "Insufficient USDT (1,000 USDT required)")}</button>
+              <button className="main-action" disabled>{text(`USDT 余额不足（需要 ${stakeAmountLabel} USDT）`, `Insufficient USDT (${stakeAmountLabel} USDT required)`)}</button>
             ) : needsApproval ? (
-              <button className="main-action" onClick={approveUsdt} disabled={busy || !isConfigured}>{snapshot.allowance > ORDER_AMOUNT ? text("调整授权为 1000 USDT", "Reset approval to 1,000 USDT") : text("授权 1000 USDT", "Approve 1,000 USDT")}</button>
+              <button className="main-action" onClick={approveUsdt} disabled={busy || !isConfigured}>{approvalLabel}</button>
             ) : !snapshot.oracleReady ? (
               <button className="main-action" disabled>{text("价格服务更新中，请稍后刷新", "Price service updating; refresh shortly")}</button>
             ) : (
