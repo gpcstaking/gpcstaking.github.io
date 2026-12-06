@@ -38,6 +38,7 @@ const MINING_ABI = [
   "function bindReferral(address parent)",
   "function router() view returns (address)",
   "function USDT_TO_GPC() view returns (uint256)",
+  "function USDT_TO_WBNB() view returns (uint256)",
   "function placeOrderWithAmount(uint256 amount,uint256 deadline,uint256 userMinGpcOut,uint256 userMinWbnbOut,uint256 userMinLpGpc,uint256 userMinLpWbnb)",
   "function placeOrderForWithAmount(address beneficiary,uint256 amount,uint256 deadline,uint256 userMinGpcOut,uint256 userMinWbnbOut,uint256 userMinLpGpc,uint256 userMinLpWbnb)",
   "function withdraw()",
@@ -86,7 +87,6 @@ const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const ORDER_STEP_USDT = 100;
 const MAX_ORDER_USDT = 1_000;
 const USDT_UNIT = 10n ** 18n;
-const DIRECT_REWARD_PROMOTION_END = 1_798_732_800; // 2027-01-01 00:00:00 UTC+8
 const BPS = 10_000n;
 const USER_SWAP_SLIPPAGE_BPS = 30n; // 0.3% from the pre-signing router quote
 const ORDER_DEADLINE_SECONDS = 60;
@@ -302,7 +302,7 @@ function friendlyTransactionError(error: unknown, language: Language) {
   if (contractError("OrderCooldownActive", "0xc2a5d56a")) return localized("两次质押需要间隔 1 分钟", "Wait 1 minute between stakes");
   if (contractError("InvalidOrderAmount", "0x93845d68")) return localized("质押金额须为 100–1,000 USDT，且为 100 的倍数", "Stake 100–1,000 USDT in increments of 100");
   if (contractError("InvalidDeadline", "0x769d11e4")) return localized("交易报价已过期，请重新质押", "The transaction quote expired. Try staking again.");
-  if (contractError("SpotTwapDeviationTooHigh", "0x613f0ee7")) return localized("当前价格偏离 6 小时均价超过安全范围，本次质押未扣款，请稍后重试", "The live price is outside the safe 6-hour range. No funds were taken; try again later.");
+  if (contractError("SpotTwapDeviationTooHigh", "0x613f0ee7")) return localized("当前价格偏离 30 分钟均价超过安全范围，本次质押未扣款，请稍后重试", "The live price is outside the safe 30-minute range. No funds were taken; try again later.");
   if (contractError("PriceStale", "0x28771d91") || contractError("PriceUnavailable", "0xcb08be81") || contractError("OraclePriceInvalid", "0xe5ea8c65")) return localized("价格服务正在更新，本次质押未扣款，请稍后刷新", "Price service is updating. No funds were taken; refresh shortly.");
   if (contractError("UnsupportedUsdtTransfer", "0xf6e15c81")) return localized("当前 USDT 转账方式不受支持，本次质押未扣款", "This USDT transfer method is unsupported. No funds were taken.");
   if (contractError("SwapOutputTooLow", "0x1eed8018") || /INSUFFICIENT_OUTPUT|slippage/i.test(details)) return localized("价格波动过大，本次质押未扣款，请刷新后重试", "Price moved too much. No funds were taken; refresh and retry.");
@@ -417,7 +417,6 @@ export default function Home() {
     : text(`授权 ${stakeAmountLabel} USDT`, `Approve ${stakeAmountLabel} USDT`);
   const canWithdraw = snapshot.nextWithdrawAt !== 0 && currentTime >= snapshot.nextWithdrawAt;
   const bindingRequired = Boolean(account) && !isBound;
-  const promotionalDirectRewardActive = currentTime < DIRECT_REWARD_PROMOTION_END;
   const selectedAutoCreditPrice = autoCreditPurchase === "reinvest"
     ? snapshot.autoReinvestCreditPrice
     : snapshot.autoWithdrawCreditPrice;
@@ -773,14 +772,18 @@ export default function Home() {
 
   async function protectedOrderArgs(mining: Contract, amount: bigint) {
     if (!provider) throw new Error(text("请先连接钱包", "Connect your wallet first"));
-    const routerAddress = await mining.router();
-    const baseGpcSwapAmount = await mining.USDT_TO_GPC() as bigint;
-    const gpcSwapAmount = baseGpcSwapAmount * amount / (BigInt(MAX_ORDER_USDT) * USDT_UNIT);
-    const wbnbSwapAmount = amount / 20n;
+    const [routerAddress, baseGpcSwapAmount, baseWbnbSwapAmount] = await Promise.all([
+      mining.router(),
+      mining.USDT_TO_GPC() as Promise<bigint>,
+      mining.USDT_TO_WBNB() as Promise<bigint>,
+    ]);
+    const orderUnit = BigInt(MAX_ORDER_USDT) * USDT_UNIT;
+    const gpcSwapAmount = baseGpcSwapAmount * amount / orderUnit;
+    const wbnbSwapAmount = baseWbnbSwapAmount * amount / orderUnit;
     const pancakeRouter = new Contract(routerAddress, ROUTER_ABI, provider);
     const [gpcAmounts, wbnbAmounts] = await Promise.all([
       pancakeRouter.getAmountsOut(gpcSwapAmount, [USDT_ADDRESS, WBNB_ADDRESS, GPC_ADDRESS]),
-      pancakeRouter.getAmountsOut(wbnbSwapAmount, [USDT_ADDRESS, WBNB_ADDRESS]),
+      wbnbSwapAmount === 0n ? [0n] : pancakeRouter.getAmountsOut(wbnbSwapAmount, [USDT_ADDRESS, WBNB_ADDRESS]),
     ]);
     const quotedGpc = gpcAmounts[gpcAmounts.length - 1] as bigint;
     const quotedWbnb = wbnbAmounts[wbnbAmounts.length - 1] as bigint;
@@ -1064,12 +1067,11 @@ export default function Home() {
             <OrderAmountField draft={orderDraft} tier={orderTier} onChange={setOrderDraft} disabled={busy} language={language} />
             <div className="order-receive"><span>{text("预计获得", "You receive")}</span><strong>{orderPower === null ? "—" : text(`+${orderPower} 算力`, `+${orderPower} Power`)}</strong></div>
             <div className="allocation" aria-label={text("质押资金分配", "Stake allocation")}>
-              <div style={{ width: promotionalDirectRewardActive ? "20%" : "10%" }} className="direct" />
-              <div style={{ width: "10%" }} className="lp" />
-              <div style={{ width: promotionalDirectRewardActive ? "70%" : "80%" }} className="stake-pool" />
+              <div style={{ width: "5%" }} className="direct" />
+              <div style={{ width: "5%" }} className="operations" />
+              <div style={{ width: "90%" }} className="stake-pool" />
             </div>
-            <div className="fund-legend"><span><i className="direct" />{promotionalDirectRewardActive ? "20%" : "10%"} {text("直推", "Referral")}</span><span><i className="lp" />10% {text("筑 LP", "Build LP")}</span><span><i className="stake-pool" />{promotionalDirectRewardActive ? "70%" : "80%"} {text("订单矿池", "Order pool")}</span></div>
-            <div className="reward-schedule-note">{text("2027年1月1日起直推恢复为10%，订单矿池变更为80%", "From Jan 1, 2027, referral returns to 10% and the order pool changes to 80%")}</div>
+            <div className="fund-legend"><span><i className="direct" />5% {text("直推", "Referral")}</span><span><i className="operations" />5% {text("运营钱包", "Operations")}</span><span><i className="stake-pool" />90% {text("订单矿池", "Order pool")}</span></div>
             <div className="wallet-row"><span>{text("USDT 余额", "USDT balance")}</span><strong>{compact(snapshot.usdtBalance, language)} USDT</strong></div>
             {!account ? (
               <button className="main-action" onClick={connectWallet} disabled={busy}>{text("连接钱包", "Connect wallet")}</button>
@@ -1086,7 +1088,7 @@ export default function Home() {
             ) : (
               <button className="main-action" onClick={placeOrder} disabled={busy || !isConfigured}>{text("确认质押", "Confirm staking")}</button>
             )}
-            <div className="protect-note"><DappIcon name="shield" size={15} /><span>{text("5分钟观测 · 实时滚动6小时 · 不足6小时自动降级", "5-min observations · Live rolling 6H · Automatic fallback")}</span></div>
+            <div className="protect-note"><DappIcon name="shield" size={15} /><span>{text("5分钟观测 · 实时滚动30分钟 · 不足30分钟自动降级", "5-min observations · Live rolling 30M · Automatic fallback")}</span></div>
           </article>
           <article className="order-info-card">
             <div className="order-info-stat">
@@ -1140,7 +1142,7 @@ export default function Home() {
               <button className="direct-load-more" onClick={loadMoreReferrals} disabled={referralsLoading}>{referralsLoading ? text("读取中…", "Loading…") : text("加载更多", "Load more")}</button>
             )}
           </article>
-          <div className="reward-note"><DappIcon name="shield" size={16} /><div><strong>{text("社区收益按有效算力计算", "Community rewards use effective power")}</strong><span>{text("小区有效算力最高为个人算力的 10 倍；无论是否覆盖小区总算力，均按实际有效算力日收益的 10% 计算社区奖励。", "Effective small-area power is capped at 10× personal power. Community rewards always equal 10% of the daily return generated by the actual effective power, even when it is below total small-area power.")}</span></div></div>
+          <div className="reward-note"><DappIcon name="shield" size={16} /><div><strong>{text("社区收益按有效算力计算", "Community rewards use effective power")}</strong><span>{text("基础日收益率为 1%，实际收益受订单矿池约束。小区有效算力最多为个人算力的 5 倍，社区收益为有效算力对应日收益的 10%。", "The base daily rate is 1%, subject to the mining-pool limit. Effective small-area power is capped at 5× personal power and earns a community reward equal to 10% of its daily return.")}</span></div></div>
         </div>
 
         <div className="tab-page" hidden={serviceMode || activeTab !== "ecosystem"}>
