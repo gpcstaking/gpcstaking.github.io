@@ -1142,7 +1142,7 @@ export default function Home() {
               <button className="direct-load-more" onClick={loadMoreReferrals} disabled={referralsLoading}>{referralsLoading ? text("读取中…", "Loading…") : text("加载更多", "Load more")}</button>
             )}
           </article>
-          <div className="reward-note"><DappIcon name="shield" size={16} /><div><strong>{text("社区收益按有效算力计算", "Community rewards use effective power")}</strong><span>{text("基础日收益率为 1%，实际收益受订单矿池约束。小区有效算力最多为个人算力的 5 倍，社区收益为有效算力对应日收益的 10%。", "The base daily rate is 1%, subject to the mining-pool limit. Effective small-area power is capped at 5× personal power and earns a community reward equal to 10% of its daily return.")}</span></div></div>
+          <div className="reward-note"><DappIcon name="shield" size={16} /><div><strong>{text("社区收益按有效算力计算", "Community rewards use effective power")}</strong><span>{text("基础日收益率为 0.5%，实际收益受订单矿池约束。小区有效算力最多为个人算力的 5 倍，社区收益为有效算力对应日收益的 10%。", "The base daily rate is 0.5%, subject to the mining-pool limit. Effective small-area power is capped at 5× personal power and earns a community reward equal to 10% of its daily return.")}</span></div></div>
         </div>
 
         <div className="tab-page" hidden={serviceMode || activeTab !== "ecosystem"}>

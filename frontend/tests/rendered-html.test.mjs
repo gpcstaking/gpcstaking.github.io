@@ -55,7 +55,7 @@ test("server-renders the GPC mining application shell", async () => {
   assert.match(html, /5%.*运营钱包/);
   assert.match(html, /5%.*直推/);
   assert.match(html, /90%.*订单矿池/);
-  assert.match(html, /基础日收益率为 1%/);
+  assert.match(html, /基础日收益率为 0\.5%/);
   assert.doesNotMatch(html, /筑 LP|直推恢复为10%/);
   assert.doesNotMatch(html, /直推奖励需上级个人算力|推广期需 200 算力|奖励转运营/);
   assert.match(html, /请输入 100–1,000 USDT，每档相差 100 USDT/);
